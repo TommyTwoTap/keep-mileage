@@ -749,4 +749,218 @@
         check("tripEnd", "");
       }
 
-      if (odoStart !== null && !Number.isNaN(
+      if (odoStart !== null && !Number.isNaN(odoStart) && odoEnd !== null && !Number.isNaN(odoEnd) && odoEnd >= odoStart) {
+        const diff = odoEnd - odoStart;
+        calcBadge.textContent = `Calc. Distance: ${diff} mi`;
+        calcBadge.classList.add("visible");
+        if (diff === 0) warnings.push("Odometer Start and End are identical (0 mi).");
+        if (tripEnd !== null && Math.abs(diff - tripEnd) > 1.0) {
+          warnings.push(`Odometer difference (${diff} mi) differs from Trip End (${tripEnd.toFixed(1)} mi) by more than 1.0 mi.`);
+        }
+      } else {
+        calcBadge.classList.remove("visible");
+      }
+
+      if (odoHalf !== null && !Number.isNaN(odoHalf) && (odoStart === null || odoEnd === null)) {
+        warnings.push("Odo Half is filled without both Odo Start and Odo End.");
+      }
+
+      if (warnings.length) {
+        warningBanner.textContent = warnings.join(" ");
+        warningBanner.classList.add("visible");
+      } else {
+        warningBanner.classList.remove("visible");
+        warningBanner.textContent = "";
+      }
+
+      return { valid, firstInvalid, title, date, odoStart, odoHalf, odoEnd, tripEnd };
+    }
+
+    function buildOutput() {
+      const tripRaw = els.tripEnd.value.trim();
+      const tripVal = tripRaw !== "" && Number.isFinite(Number(tripRaw)) && Number(tripRaw) >= 0
+        ? Number(tripRaw)
+        : null;
+      return formatRecordOutput({
+        title: els.title.value.trim(),
+        date: els.date.value.trim(),
+        odoStart: els.odoStart.value.trim(),
+        odoHalf: els.odoHalf.value.trim(),
+        odoEnd: els.odoEnd.value.trim(),
+        tripEnd: tripVal
+      }, formatMode);
+    }
+
+    function updateUI() {
+      validate();
+      previewText.textContent = buildOutput();
+    }
+
+    fieldIds.forEach(id => {
+      els[id].addEventListener("input", () => {
+        clearStatus();
+        saveDraft();
+        updateUI();
+      });
+      els[id].addEventListener("change", () => {
+        saveDraft();
+        updateUI();
+      });
+    });
+
+    els.tripEnd.addEventListener("blur", () => {
+      const raw = els.tripEnd.value.trim();
+      if (raw !== "" && Number.isFinite(Number(raw)) && Number(raw) >= 0) {
+        els.tripEnd.value = Number(raw).toFixed(1);
+        saveDraft();
+        updateUI();
+      }
+    });
+
+    fmtLinesBtn.addEventListener("click", () => {
+      formatMode = "lines";
+      fmtLinesBtn.classList.add("active");
+      fmtPipeBtn.classList.remove("active");
+      saveDraft();
+      updateUI();
+    });
+
+    fmtPipeBtn.addEventListener("click", () => {
+      formatMode = "pipe";
+      fmtPipeBtn.classList.add("active");
+      fmtLinesBtn.classList.remove("active");
+      saveDraft();
+      updateUI();
+    });
+
+    async function copyToClipboard(text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        showStatus("Copied formatted entry to clipboard.", "ok");
+      } catch (e) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        showStatus("Copied formatted entry to clipboard.", "ok");
+      }
+    }
+
+    document.getElementById("copyOpenKeepBtn").addEventListener("click", async () => {
+      const res = validate();
+      if (!res.valid) {
+        showStatus("Please fix the highlighted fields before copying.", "error");
+        if (res.firstInvalid) {
+          res.firstInvalid.focus();
+          res.firstInvalid.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+        return;
+      }
+      await copyToClipboard(buildOutput());
+      saveToHistory(res);
+      showStatus("Copied, saved to Past Entries, and opening Google Keep...", "ok");
+      window.open("https://keep.google.com/", "_blank", "noopener");
+    });
+
+    document.getElementById("shareBtn").addEventListener("click", async () => {
+      const res = validate();
+      if (!res.valid) {
+        showStatus("Please fix the highlighted fields before sending.", "error");
+        if (res.firstInvalid) {
+          res.firstInvalid.focus();
+          res.firstInvalid.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+        return;
+      }
+
+      const text = buildOutput();
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: res.title, text });
+          saveToHistory(res);
+          showStatus("Shared and saved to Past Entries. Draft kept until Clear Form.", "ok");
+        } catch (err) {
+          if (err && err.name === "AbortError") {
+            showStatus("Share cancelled. Draft is still saved.", "warn");
+          } else {
+            await copyToClipboard(text);
+            saveToHistory(res);
+          }
+        }
+      } else {
+        await copyToClipboard(text);
+        saveToHistory(res);
+      }
+    });
+
+    document.getElementById("copyBtn").addEventListener("click", async () => {
+      const res = validate();
+      if (!res.valid) {
+        showStatus("Please fix the highlighted fields before copying.", "error");
+        if (res.firstInvalid) {
+          res.firstInvalid.focus();
+          res.firstInvalid.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+        return;
+      }
+      await copyToClipboard(buildOutput());
+      saveToHistory(res);
+      showStatus("Copied and saved to Past Entries.", "ok");
+    });
+
+    document.getElementById("clearBtn").addEventListener("click", () => {
+      fieldIds.forEach(id => {
+        els[id].value = id === "date" ? getLocalToday() : "";
+        setFieldError(id, "");
+      });
+      clearDraft();
+      clearStatus();
+      updateUI();
+    });
+
+    exportCsvBtn.addEventListener("click", () => {
+      const items = getHistory();
+      if (items.length === 0) {
+        showStatus("No past entries to export.", "warn");
+        return;
+      }
+      const esc = v => {
+        const s = v === null || v === undefined ? "" : String(v);
+        return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      const header = ["Title", "Date", "Odometer Start", "Odometer Half", "Odometer End", "Trip End", "Calc Distance", "Saved At"];
+      const rows = items.map(r => [
+        r.title, r.date, r.odoStart, r.odoHalf, r.odoEnd, r.tripEnd, r.calcDistance, r.savedAt
+      ].map(esc).join(","));
+
+      const csv = [header.join(","), ...rows].join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `mileage_history_${getLocalToday()}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showStatus(`Exported ${items.length} entries to CSV.`, "ok");
+    });
+
+    clearHistoryBtn.addEventListener("click", () => {
+      const items = getHistory();
+      if (items.length === 0) return;
+      if (!confirm(`Clear all ${items.length} saved entries from history?`)) return;
+      setHistory([]);
+      showStatus("Past Entries history cleared.", "ok");
+    });
+
+    document.addEventListener("DOMContentLoaded", () => {
+      loadDraft();
+      updateUI();
+      renderHistory();
+    });
+  </script>
+</body>
+</html>
