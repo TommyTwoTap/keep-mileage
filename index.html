@@ -100,9 +100,7 @@
       display: none;
     }
     .draft-pill.visible { display: inline-block; }
-    .field {
-      margin-bottom: 0.8rem;
-    }
+    .field { margin-bottom: 0.8rem; }
     .field:last-child { margin-bottom: 0; }
     label {
       display: block;
@@ -245,6 +243,20 @@
       color: var(--text);
       cursor: pointer;
     }
+    button.small {
+      padding: 0.35rem 0.6rem;
+      font-size: 0.76rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--input-bg);
+      color: var(--text);
+      cursor: pointer;
+    }
+    button.small.danger {
+      color: var(--danger);
+      border-color: var(--danger);
+    }
     details {
       font-size: 0.82rem;
       color: var(--muted);
@@ -253,6 +265,59 @@
       cursor: pointer;
       font-weight: 600;
       color: var(--text);
+      font-size: 0.92rem;
+    }
+    .history-toolbar {
+      display: flex;
+      gap: 0.5rem;
+      margin: 0.75rem 0 0.5rem;
+      flex-wrap: wrap;
+    }
+    .history-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      margin-top: 0.5rem;
+    }
+    .history-empty {
+      font-size: 0.82rem;
+      color: var(--muted);
+      padding: 0.5rem 0;
+    }
+    .history-item {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.6rem 0.7rem;
+      background: var(--input-bg);
+      display: flex;
+      flex-direction: column;
+      gap: 0.4rem;
+    }
+    .history-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 0.5rem;
+    }
+    .history-title {
+      font-size: 0.88rem;
+      font-weight: 700;
+      color: var(--text);
+      word-break: break-word;
+    }
+    .history-meta {
+      font-size: 0.76rem;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .history-sub {
+      font-size: 0.76rem;
+      color: var(--muted);
+    }
+    .history-actions {
+      display: flex;
+      gap: 0.4rem;
+      flex-wrap: wrap;
     }
   </style>
 </head>
@@ -329,10 +394,21 @@
     </div>
 
     <div class="card">
+      <details id="historyDetails">
+        <summary id="historySummary">Past Entries (0)</summary>
+        <div class="history-toolbar">
+          <button type="button" class="small" id="exportCsvBtn">Export CSV</button>
+          <button type="button" class="small danger" id="clearHistoryBtn">Clear History</button>
+        </div>
+        <div id="historyList" class="history-list"></div>
+      </details>
+    </div>
+
+    <div class="card">
       <details>
-        <summary>Android & Draft Tip</summary>
+        <summary>Android &amp; Draft Tip</summary>
         <p style="margin: 0.45rem 0 0;">
-          Your entries auto-save to this device as you type, so you can enter your starting odometer, close the app, and finish later. The draft is only cleared when you tap <strong>Clear Form</strong>.
+          Your active form auto-saves locally on every change until you tap <strong>Clear Form</strong>. Sent or copied entries are also logged under <strong>Past Entries</strong> (stored locally on this device). Use <strong>Export CSV</strong> periodically as a backup.
         </p>
       </details>
     </div>
@@ -340,6 +416,9 @@
 
   <script>
     const DRAFT_KEY = "mileage_keep_draft_v1";
+    const HISTORY_KEY = "mileage_keep_history_v1";
+    const MAX_HISTORY = 200;
+
     const fieldIds = ["title", "date", "odoStart", "odoHalf", "odoEnd", "tripEnd"];
     const els = Object.fromEntries(fieldIds.map(id => [id, document.getElementById(id)]));
 
@@ -350,6 +429,11 @@
     const previewText = document.getElementById("previewText");
     const fmtLinesBtn = document.getElementById("fmtLines");
     const fmtPipeBtn = document.getElementById("fmtPipe");
+
+    const historySummary = document.getElementById("historySummary");
+    const historyList = document.getElementById("historyList");
+    const exportCsvBtn = document.getElementById("exportCsvBtn");
+    const clearHistoryBtn = document.getElementById("clearHistoryBtn");
 
     let formatMode = "lines";
 
@@ -378,9 +462,7 @@
         draft.formatMode = formatMode;
         localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
         draftBadge.classList.add("visible");
-      } catch (e) {
-        // Ignore storage quota/privacy mode errors gracefully
-      }
+      } catch (e) {}
     }
 
     function loadDraft() {
@@ -410,10 +492,177 @@
     }
 
     function clearDraft() {
-      try {
-        localStorage.removeItem(DRAFT_KEY);
-      } catch (e) {}
+      try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
       draftBadge.classList.remove("visible");
+    }
+
+    function getHistory() {
+      try {
+        const raw = localStorage.getItem(HISTORY_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function setHistory(items) {
+      try {
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, MAX_HISTORY)));
+      } catch (e) {}
+      renderHistory();
+    }
+
+    function saveToHistory(entryData) {
+      const items = getHistory();
+      const calcDistance =
+        entryData.odoStart !== null && entryData.odoEnd !== null && entryData.odoEnd >= entryData.odoStart
+          ? entryData.odoEnd - entryData.odoStart
+          : null;
+
+      const record = {
+        id: String(Date.now()),
+        title: entryData.title,
+        date: entryData.date,
+        odoStart: entryData.odoStart,
+        odoHalf: entryData.odoHalf,
+        odoEnd: entryData.odoEnd,
+        tripEnd: entryData.tripEnd !== null ? Number(entryData.tripEnd.toFixed(1)) : null,
+        calcDistance,
+        savedAt: new Date().toISOString()
+      };
+
+      const sig = r => JSON.stringify([r.title, r.date, r.odoStart, r.odoHalf, r.odoEnd, r.tripEnd]);
+      if (items.length > 0 && sig(items[0]) === sig(record)) {
+        return; // Avoid duplicate if user taps both Share and Copy on the same entry
+      }
+
+      items.unshift(record);
+      setHistory(items);
+    }
+
+    function formatRecordOutput(rec, mode = formatMode) {
+      const parts = [];
+      const add = (label, value) => {
+        if (value !== "" && value !== null && value !== undefined) {
+          parts.push({ label, value });
+        }
+      };
+      add("Title", rec.title);
+      add("Date", rec.date);
+      add("Odometer Start", rec.odoStart);
+      add("Odometer Half", rec.odoHalf);
+      add("Odometer End", rec.odoEnd);
+      if (rec.tripEnd !== null && rec.tripEnd !== undefined && rec.tripEnd !== "") {
+        add("Trip End", Number(rec.tripEnd).toFixed(1));
+      }
+      return mode === "pipe"
+        ? parts.map(p => `${p.label}: ${p.value}`).join(" | ")
+        : parts.map(p => `${p.label}: ${p.value}`).join("\n");
+    }
+
+    function renderHistory() {
+      const items = getHistory();
+      historySummary.textContent = `Past Entries (${items.length})`;
+      historyList.innerHTML = "";
+
+      if (items.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "history-empty";
+        empty.textContent = "No saved entries yet. Entries are added here when you send to Keep or copy text.";
+        historyList.appendChild(empty);
+        return;
+      }
+
+      items.forEach(item => {
+        const card = document.createElement("div");
+        card.className = "history-item";
+
+        const top = document.createElement("div");
+        top.className = "history-top";
+
+        const titleEl = document.createElement("div");
+        titleEl.className = "history-title";
+        titleEl.textContent = `${item.date} — ${item.title}`;
+
+        const metaEl = document.createElement("div");
+        metaEl.className = "history-meta";
+        const bits = [];
+        if (item.calcDistance !== null && item.calcDistance !== undefined) bits.push(`${item.calcDistance} mi`);
+        if (item.tripEnd !== null && item.tripEnd !== undefined) bits.push(`Trip ${Number(item.tripEnd).toFixed(1)}`);
+        metaEl.textContent = bits.join(" · ");
+
+        top.appendChild(titleEl);
+        top.appendChild(metaEl);
+
+        const subEl = document.createElement("div");
+        subEl.className = "history-sub";
+        const odoBits = [];
+        if (item.odoStart !== null && item.odoStart !== undefined) odoBits.push(`Start: ${item.odoStart}`);
+        if (item.odoHalf !== null && item.odoHalf !== undefined) odoBits.push(`Half: ${item.odoHalf}`);
+        if (item.odoEnd !== null && item.odoEnd !== undefined) odoBits.push(`End: ${item.odoEnd}`);
+        subEl.textContent = odoBits.join(" | ") || "No odometer readings";
+
+        const actions = document.createElement("div");
+        actions.className = "history-actions";
+
+        const loadBtn = document.createElement("button");
+        loadBtn.type = "button";
+        loadBtn.className = "small";
+        loadBtn.textContent = "Load";
+        loadBtn.addEventListener("click", () => {
+          els.title.value = item.title ?? "";
+          els.date.value = item.date ?? getLocalToday();
+          els.odoStart.value = item.odoStart ?? "";
+          els.odoHalf.value = item.odoHalf ?? "";
+          els.odoEnd.value = item.odoEnd ?? "";
+          els.tripEnd.value = item.tripEnd !== null && item.tripEnd !== undefined ? Number(item.tripEnd).toFixed(1) : "";
+          saveDraft();
+          updateUI();
+          showStatus("Loaded entry into form and saved as active draft.", "ok");
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        });
+
+        const shareBtn = document.createElement("button");
+        shareBtn.type = "button";
+        shareBtn.className = "small";
+        shareBtn.textContent = "Share";
+        shareBtn.addEventListener("click", async () => {
+          const text = formatRecordOutput(item, formatMode);
+          if (navigator.share) {
+            try {
+              await navigator.share({ title: item.title, text });
+              showStatus("Shared past entry.", "ok");
+            } catch (err) {
+              if (err && err.name !== "AbortError") {
+                await copyToClipboard(text);
+              }
+            }
+          } else {
+            await copyToClipboard(text);
+          }
+        });
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "small danger";
+        delBtn.textContent = "Delete";
+        delBtn.addEventListener("click", () => {
+          if (!confirm(`Delete "${item.title}" (${item.date}) from history?`)) return;
+          const updated = getHistory().filter(r => r.id !== item.id);
+          setHistory(updated);
+          showStatus("Entry removed from history.", "ok");
+        });
+
+        actions.appendChild(loadBtn);
+        actions.appendChild(shareBtn);
+        actions.appendChild(delBtn);
+
+        card.appendChild(top);
+        card.appendChild(subEl);
+        card.appendChild(actions);
+        historyList.appendChild(card);
+      });
     }
 
     function setFieldError(id, msg) {
@@ -488,7 +737,6 @@
         check("tripEnd", "");
       }
 
-      // Calculated distance badge & warnings
       if (odoStart !== null && !Number.isNaN(odoStart) && odoEnd !== null && !Number.isNaN(odoEnd) && odoEnd >= odoStart) {
         const diff = odoEnd - odoStart;
         calcBadge.textContent = `Calc. Distance: ${diff} mi`;
@@ -517,28 +765,18 @@
     }
 
     function buildOutput() {
-      const parts = [];
-      const add = (label, value) => {
-        if (value !== "" && value !== null && value !== undefined) {
-          parts.push({ label, value });
-        }
-      };
-
-      add("Title", els.title.value.trim());
-      add("Date", els.date.value.trim());
-      add("Odometer Start", els.odoStart.value.trim());
-      add("Odometer Half", els.odoHalf.value.trim());
-      add("Odometer End", els.odoEnd.value.trim());
-
       const tripRaw = els.tripEnd.value.trim();
-      if (tripRaw !== "" && Number.isFinite(Number(tripRaw)) && Number(tripRaw) >= 0) {
-        add("Trip End", Number(tripRaw).toFixed(1));
-      }
-
-      if (formatMode === "pipe") {
-        return parts.map(p => `${p.label}: ${p.value}`).join(" | ");
-      }
-      return parts.map(p => `${p.label}: ${p.value}`).join("\n");
+      const tripVal = tripRaw !== "" && Number.isFinite(Number(tripRaw)) && Number(tripRaw) >= 0
+        ? Number(tripRaw)
+        : null;
+      return formatRecordOutput({
+        title: els.title.value.trim(),
+        date: els.date.value.trim(),
+        odoStart: els.odoStart.value.trim(),
+        odoHalf: els.odoHalf.value.trim(),
+        odoEnd: els.odoEnd.value.trim(),
+        tripEnd: tripVal
+      }, formatMode);
     }
 
     function updateUI() {
@@ -613,16 +851,19 @@
       if (navigator.share) {
         try {
           await navigator.share({ title: res.title, text });
-          showStatus("Shared. Draft kept locally until you tap Clear Form.", "ok");
+          saveToHistory(res);
+          showStatus("Shared and saved to Past Entries. Draft kept until Clear Form.", "ok");
         } catch (err) {
           if (err && err.name === "AbortError") {
             showStatus("Share cancelled. Draft is still saved.", "warn");
           } else {
             await copyToClipboard(text);
+            saveToHistory(res);
           }
         }
       } else {
         await copyToClipboard(text);
+        saveToHistory(res);
       }
     });
 
@@ -637,6 +878,8 @@
         return;
       }
       await copyToClipboard(buildOutput());
+      saveToHistory(res);
+      showStatus("Copied and saved to Past Entries.", "ok");
     });
 
     document.getElementById("clearBtn").addEventListener("click", () => {
@@ -649,10 +892,11 @@
       updateUI();
     });
 
-    document.addEventListener("DOMContentLoaded", () => {
-      loadDraft();
-      updateUI();
-    });
-  </script>
-</body>
-</html>
+    exportCsvBtn.addEventListener("click", () => {
+      const items = getHistory();
+      if (items.length === 0) {
+        showStatus("No past entries to export.", "warn");
+        return;
+      }
+      const esc = v => {
+        const s = v === null || v ===
