@@ -899,4 +899,40 @@
         return;
       }
       const esc = v => {
-        const s = v === null || v ===
+        const s = v === null || v === undefined ? "" : String(v);
+        return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      const header = ["Title", "Date", "Odometer Start", "Odometer Half", "Odometer End", "Trip End", "Calc Distance", "Saved At"];
+      const rows = items.map(r => [
+        r.title, r.date, r.odoStart, r.odoHalf, r.odoEnd, r.tripEnd, r.calcDistance, r.savedAt
+      ].map(esc).join(","));
+
+      const csv = [header.join(","), ...rows].join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `mileage_history_${getLocalToday()}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showStatus(`Exported ${items.length} entries to CSV.`, "ok");
+    });
+
+    clearHistoryBtn.addEventListener("click", () => {
+      const items = getHistory();
+      if (items.length === 0) return;
+      if (!confirm(`Clear all ${items.length} saved entries from history?`)) return;
+      setHistory([]);
+      showStatus("Past Entries history cleared.", "ok");
+    });
+
+    document.addEventListener("DOMContentLoaded", () => {
+      loadDraft();
+      updateUI();
+      renderHistory();
+    });
+  </script>
+</body>
+</html>
